@@ -1,39 +1,79 @@
 const db = require("../config/db");
 
-exports.bookTicket = function(data,res){
+exports.bookTicket = (req, res) => {
 
-const booking = JSON.parse(data);
+  const { user_name, show_id, seat_number, total_amount } = req.body;
 
-const sql = "INSERT INTO bookings(user_name,show_id,seat_number,total_amount) VALUES (?,?,?,?)";
+  if (!user_name || !show_id || !seat_number || !total_amount) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Missing required fields" }));
+    return;
+  }
 
-db.query(sql,
-[booking.user_name,booking.show_id,booking.seat_number,booking.total_amount],
-function(err,result){
+  const checkSql = `
+  SELECT status FROM seats
+  WHERE show_id = ? AND seat_number = ?
+  `;
 
-if(err){
-res.write(JSON.stringify(err));
-}else{
-res.write("Ticket Booked");
-}
+  db.query(checkSql,[show_id,seat_number],(err,results)=>{
 
-res.end();
+    if(err){
+      res.writeHead(500,{"Content-Type":"application/json"});
+      res.end(JSON.stringify({error:"DB error while checking seat"}));
+      return;
+    }
 
-});
+    if(results.length === 0){
+      res.writeHead(404,{"Content-Type":"application/json"});
+      res.end(JSON.stringify({error:"Seat not found"}));
+      return;
+    }
 
-};
+    if(results[0].status === "booked"){
+      res.writeHead(409,{"Content-Type":"application/json"});
+      res.end(JSON.stringify({error:`Seat ${seat_number} already booked`}));
+      return;
+    }
 
-exports.getBookings = function(res){
+    const insertSql = `
+    INSERT INTO bookings (user_name, show_id, seat_number, total_amount)
+    VALUES (?, ?, ?, ?)
+    `;
 
-db.query("SELECT * FROM bookings",function(err,result){
+    db.query(insertSql,[user_name,show_id,seat_number,total_amount],(insertErr)=>{
 
-if(err){
-res.write(JSON.stringify(err));
-}else{
-res.write(JSON.stringify(result));
-}
+      if(insertErr){
+        console.error("Insert error:",insertErr);
+        res.writeHead(500,{"Content-Type":"application/json"});
+        res.end(JSON.stringify({error:"Booking insert failed"}));
+        return;
+      }
 
-res.end();
+      const updateSql = `
+      UPDATE seats
+      SET status='booked'
+      WHERE show_id=? AND seat_number=?
+      `;
 
-});
+      db.query(updateSql,[show_id,seat_number],(updateErr)=>{
+
+        if(updateErr){
+          console.error("Seat update error:",updateErr);
+          res.writeHead(500,{"Content-Type":"application/json"});
+          res.end(JSON.stringify({error:"Seat status update failed"}));
+          return;
+        }
+
+        res.writeHead(200,{"Content-Type":"application/json"});
+        res.end(JSON.stringify({
+          success:true,
+          message:`Seat ${seat_number} booked successfully`
+        }));
+
+      });
+
+    });
+
+  });
 
 };
